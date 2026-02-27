@@ -12,8 +12,10 @@
 #include <string.h>
 #include <conio.h>
 #include <time.h>
+#include <shlobj.h> 
 
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "shell32.lib") 
 
 #define BUFFER_SIZE 4096
 #define DEFAULT_FTP_PORT 21
@@ -34,20 +36,13 @@ enum ConnectionState {
 };
 
 // 会话信息
+// 会话信息结构
 struct SessionInfo {
     char username[64];
-    char sessionToken[TOKEN_LENGTH + 1];
+    char sessionToken[TOKEN_LENGTH + 1];  // 确保这个数组有足够空间
     time_t loginTime;
     time_t lastActiveTime;
     BOOL isValid;
-};
-
-// 用户信息
-struct UserInfo {
-    char username[64];
-    char password[64];
-    char email[128];
-    char homeDir[MAX_PATH];
 };
 
 class CFTPClient {
@@ -64,7 +59,6 @@ private:
 
     // 会话管理
     SessionInfo m_session;
-    char m_sessionToken[TOKEN_LENGTH + 1];
 
     // 配置文件路径
     char m_configPath[MAX_PATH];
@@ -76,7 +70,7 @@ public:
     // 连接和登录
     BOOL Connect(const char* server, int port = DEFAULT_FTP_PORT);
     BOOL Login(const char* username, const char* password);
-    BOOL Register(const char* username, const char* password, const char* email);
+    BOOL Register(const char* username, const char* password);  // 修改为只接受2个参数
     BOOL Logout();
     void Disconnect();
 

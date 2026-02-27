@@ -1,397 +1,549 @@
+﻿#define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
-#include "FTPClient.h"
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+
 #include <iostream>
-#include <conio.h>
 #include <string>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <fstream>
 #include <sstream>
+#include <vector>
+#include <algorithm>
+#include <windows.h>
+
+#pragma comment(lib, "ws2_32.lib")
 
 using namespace std;
 
-void PrintMenu(CFTPClient& client) {
-    cout << "\n=== FTP Client Menu ===\n";
+#define BUFFER_SIZE 4096
+#define FTP_PORT 21
 
-    if (!client.IsLoggedIn()) {
-        cout << "1. Connect to server\n";
-        cout << "2. Register new account\n";
-        cout << "3. Login\n";
-    }
-    else {
-        cout << "Current user: " << client.GetUsername() << "\n";
-        cout << "Session token: " << client.GetSessionToken() << "\n";
-        cout << "4. List directory\n";
-        cout << "5. Change directory\n";
-        cout << "6. Download file\n";
-        cout << "7. Upload file\n";
-        cout << "8. Delete file\n";
-        cout << "9. Rename file\n";
-        cout << "10. Who am I (user info)\n";
-        cout << "11. List online users\n";
-        cout << "12. Set transfer mode\n";
-        cout << "13. Set connection mode\n";
-        cout << "14. Show current directory\n";
-        cout << "15. Logout\n";
+class SimpleFtpClient {
+private:
+    SOCKET controlSocket;
+    SOCKET dataSocket;
+    string serverAddress;
+    bool connected;
+    bool loggedIn;
+
+public:
+    SimpleFtpClient() {
+        controlSocket = INVALID_SOCKET;
+        dataSocket = INVALID_SOCKET;
+        connected = false;
+        loggedIn = false;
     }
 
-    cout << "0. Exit\n";
-    cout << "Choice: ";
-}
+    ~SimpleFtpClient() {
+        disconnect();
+    }
 
-string GetHiddenInput() {
-    string password;
-    char ch;
+    // 连接到服务器
+    bool connect(const string& address) {
+        serverAddress = address;
 
-    while ((ch = _getch()) != '\r') {
-        if (ch == '\b') {
-            if (!password.empty()) {
-                password.pop_back();
-                cout << "\b \b";
+        // 解析地址和端口
+        string ip = address;
+        int port = FTP_PORT;
+
+        size_t colonPos = address.find(':');
+        if (colonPos != string::npos) {
+            ip = address.substr(0, colonPos);
+            port = stoi(address.substr(colonPos + 1));
+        }
+
+        // 创建socket
+        controlSocket = socket(AF_INET, SOCK_STREAM, 0);
+        if (controlSocket == INVALID_SOCKET) {
+            cout << "Error: Cannot create socket" << endl;
+            return false;
+        }
+
+        // 设置服务器地址
+        sockaddr_in serverAddr;
+        serverAddr.sin_family = AF_INET;
+        serverAddr.sin_port = htons(port);
+
+        if (inet_pton(AF_INET, ip.c_str(), &serverAddr.sin_addr) <= 0) {
+            cout << "Error: Invalid address" << endl;
+            return false;
+        }
+
+        // 连接服务器
+        if (::connect(controlSocket, (sockaddr*)&serverAddr, sizeof(serverAddr)) == SOCKET_ERROR) {
+            cout << "Error: Cannot connect to server" << endl;
+            return false;
+        }
+
+        // 接收欢迎消息
+        string response = receiveResponse();
+        if (response.empty()) {
+            cout << "Error: No response from server" << endl;
+            return false;
+        }
+
+        cout << response << endl;
+        connected = true;
+        return true;
+    }
+
+    // 发送命令
+    bool sendCommand(const string& cmd) {
+        string command = cmd + "\r\n";
+        int sent = send(controlSocket, command.c_str(), command.length(), 0);
+        if (sent <= 0) {
+            cout << "Error: Failed to send command" << endl;
+            return false;
+        }
+        return true;
+    }
+
+    // 接收响应
+    string receiveResponse() {
+        char buffer[BUFFER_SIZE] = { 0 };
+        string response;
+
+        int bytesReceived = recv(controlSocket, buffer, BUFFER_SIZE - 1, 0);
+        if (bytesReceived > 0) {
+            buffer[bytesReceived] = '\0';
+            response = buffer;
+
+            // 移除末尾的\r\n
+            size_t pos = response.find("\r\n");
+            if (pos != string::npos) {
+                response = response.substr(0, pos);
             }
         }
-        else {
-            password += ch;
-            cout << '*';
+
+        return response;
+    }
+
+    // 执行FTP命令
+    bool executeCommand(const string& commandLine) {
+        if (!connected) {
+            cout << "Not connected to server" << endl;
+            return false;
+        }
+
+        // 解析命令
+        string cmd = commandLine;
+        string param = "";
+
+        size_t spacePos = commandLine.find(' ');
+        if (spacePos != string::npos) {
+            cmd = commandLine.substr(0, spacePos);
+            param = commandLine.substr(spacePos + 1);
+        }
+
+        // 转换为大写命令
+        for (char& c : cmd) {
+            c = toupper(c);
+        }
+
+        // 处理特殊命令
+        if (cmd == "QUIT" || cmd == "EXIT" || cmd == "BYE") {
+            sendCommand("QUIT");
+            string response = receiveResponse();
+            cout << response << endl;
+            disconnect();
+            return false; // 退出循环
+        }
+
+        if (cmd == "LS" || cmd == "DIR") {
+            return listFiles(param);
+        }
+
+        if (cmd == "GET") {
+            return downloadFile(param);
+        }
+
+        if (cmd == "PUT") {
+            return uploadFile(param);
+        }
+
+        if (cmd == "HELP") {
+            showHelp();
+            return true;
+        }
+
+        // 发送普通FTP命令
+        if (!sendCommand(commandLine)) {
+            return true;
+        }
+
+        string response = receiveResponse();
+        cout << response << endl;
+
+        return true;
+    }
+
+    // 列出文件
+    bool listFiles(const string& path) {
+        // 设置数据连接
+        if (!setupDataConnection()) {
+            return false;
+        }
+
+        // 发送LIST命令
+        string listCmd = "LIST";
+        if (!path.empty()) {
+            listCmd += " " + path;
+        }
+
+        if (!sendCommand(listCmd)) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        string response = receiveResponse();
+        cout << response << endl;
+
+        // 接受数据连接
+        SOCKET dataConn = acceptDataConnection();
+        if (dataConn == INVALID_SOCKET) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 接收数据
+        char buffer[BUFFER_SIZE];
+        int bytes;
+        cout << "\n";
+        while ((bytes = recv(dataConn, buffer, BUFFER_SIZE - 1, 0)) > 0) {
+            buffer[bytes] = '\0';
+            cout << buffer;
+        }
+        cout << "\n";
+
+        closesocket(dataConn);
+        cleanupDataSocket();
+
+        // 接收完成响应
+        response = receiveResponse();
+        cout << response << endl;
+
+        return true;
+    }
+
+    // 下载文件
+    bool downloadFile(const string& filename) {
+        if (filename.empty()) {
+            cout << "Usage: get <filename>" << endl;
+            return false;
+        }
+
+        // 设置数据连接
+        if (!setupDataConnection()) {
+            return false;
+        }
+
+        // 发送RETR命令
+        if (!sendCommand("RETR " + filename)) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        string response = receiveResponse();
+        cout << response << endl;
+
+        // 检查响应
+        if (response.length() < 3 || response[0] != '1') {
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 接受数据连接
+        SOCKET dataConn = acceptDataConnection();
+        if (dataConn == INVALID_SOCKET) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 打开本地文件
+        ofstream file(filename, ios::binary);
+        if (!file) {
+            cout << "Error: Cannot create file " << filename << endl;
+            closesocket(dataConn);
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 接收数据
+        char buffer[BUFFER_SIZE];
+        int bytes;
+        int total = 0;
+        cout << "Downloading..." << endl;
+
+        while ((bytes = recv(dataConn, buffer, BUFFER_SIZE, 0)) > 0) {
+            file.write(buffer, bytes);
+            total += bytes;
+            cout << "\rReceived: " << total << " bytes" << flush;
+        }
+        cout << "\nDownload complete" << endl;
+
+        file.close();
+        closesocket(dataConn);
+        cleanupDataSocket();
+
+        // 接收完成响应
+        response = receiveResponse();
+        cout << response << endl;
+
+        return true;
+    }
+
+    // 上传文件
+    bool uploadFile(const string& filename) {
+        if (filename.empty()) {
+            cout << "Usage: put <filename>" << endl;
+            return false;
+        }
+
+        // 打开本地文件
+        ifstream file(filename, ios::binary);
+        if (!file) {
+            cout << "Error: Cannot open file " << filename << endl;
+            return false;
+        }
+
+        // 获取文件大小
+        file.seekg(0, ios::end);
+        streampos fileSize = file.tellg();
+        file.seekg(0, ios::beg);
+
+        // 设置数据连接
+        if (!setupDataConnection()) {
+            return false;
+        }
+
+        // 发送STOR命令
+        if (!sendCommand("STOR " + filename)) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        string response = receiveResponse();
+        cout << response << endl;
+
+        // 检查响应
+        if (response.length() < 3 || response[0] != '1') {
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 接受数据连接
+        SOCKET dataConn = acceptDataConnection();
+        if (dataConn == INVALID_SOCKET) {
+            cleanupDataSocket();
+            return false;
+        }
+
+        // 发送数据
+        char buffer[BUFFER_SIZE];
+        int total = 0;
+        cout << "Uploading..." << endl;
+
+        while (file.read(buffer, BUFFER_SIZE)) {
+            int bytes = file.gcount();
+            int sent = send(dataConn, buffer, bytes, 0);
+            if (sent <= 0) break;
+            total += sent;
+            cout << "\rSent: " << total << " bytes" << flush;
+        }
+
+        // 发送最后一部分
+        if (file.gcount() > 0) {
+            send(dataConn, buffer, file.gcount(), 0);
+            total += file.gcount();
+        }
+        cout << "\nUpload complete" << endl;
+
+        file.close();
+        closesocket(dataConn);
+        cleanupDataSocket();
+
+        // 接收完成响应
+        response = receiveResponse();
+        cout << response << endl;
+
+        return true;
+    }
+
+    // 设置数据连接
+    bool setupDataConnection() {
+        // 创建数据socket
+        dataSocket = socket(AF_INET, SOCK_STREAM, 0);
+        if (dataSocket == INVALID_SOCKET) {
+            cout << "Error: Cannot create data socket" << endl;
+            return false;
+        }
+
+        // 绑定本地地址
+        sockaddr_in localAddr;
+        localAddr.sin_family = AF_INET;
+        localAddr.sin_addr.s_addr = INADDR_ANY;
+        localAddr.sin_port = 0; // 系统自动分配
+
+        if (bind(dataSocket, (sockaddr*)&localAddr, sizeof(localAddr)) == SOCKET_ERROR) {
+            cout << "Error: Cannot bind data socket" << endl;
+            closesocket(dataSocket);
+            dataSocket = INVALID_SOCKET;
+            return false;
+        }
+
+        // 获取分配的端口
+        int addrLen = sizeof(localAddr);
+        getsockname(dataSocket, (sockaddr*)&localAddr, &addrLen);
+        int port = ntohs(localAddr.sin_port);
+
+        // 开始监听
+        if (listen(dataSocket, 1) == SOCKET_ERROR) {
+            cout << "Error: Cannot listen on data socket" << endl;
+            closesocket(dataSocket);
+            dataSocket = INVALID_SOCKET;
+            return false;
+        }
+
+        // 获取本机IP
+        char hostname[256];
+        gethostname(hostname, sizeof(hostname));
+
+        struct addrinfo hints, * res;
+        memset(&hints, 0, sizeof hints);
+        hints.ai_family = AF_INET;
+
+        string localIp = "127.0.0.1";
+        if (getaddrinfo(hostname, NULL, &hints, &res) == 0) {
+            struct sockaddr_in* addr = (struct sockaddr_in*)res->ai_addr;
+            char ipStr[INET_ADDRSTRLEN];
+            inet_ntop(AF_INET, &(addr->sin_addr), ipStr, INET_ADDRSTRLEN);
+            localIp = ipStr;
+            freeaddrinfo(res);
+        }
+
+        // 发送PORT命令
+        replace(localIp.begin(), localIp.end(), '.', ',');
+        string portCmd = "PORT " + localIp + "," + to_string(port >> 8) + "," + to_string(port & 0xFF);
+
+        if (!sendCommand(portCmd)) {
+            closesocket(dataSocket);
+            dataSocket = INVALID_SOCKET;
+            return false;
+        }
+
+        string response = receiveResponse();
+        cout << response << endl;
+
+        if (response.length() < 3 || response[0] != '2') {
+            closesocket(dataSocket);
+            dataSocket = INVALID_SOCKET;
+            return false;
+        }
+
+        return true;
+    }
+
+    // 接受数据连接
+    SOCKET acceptDataConnection() {
+        sockaddr_in clientAddr;
+        int addrLen = sizeof(clientAddr);
+        return accept(dataSocket, (sockaddr*)&clientAddr, &addrLen);
+    }
+
+    // 清理数据socket
+    void cleanupDataSocket() {
+        if (dataSocket != INVALID_SOCKET) {
+            closesocket(dataSocket);
+            dataSocket = INVALID_SOCKET;
         }
     }
-    cout << endl;
 
-    return password;
-}
+    // 断开连接
+    void disconnect() {
+        if (controlSocket != INVALID_SOCKET) {
+            closesocket(controlSocket);
+            controlSocket = INVALID_SOCKET;
+        }
+        cleanupDataSocket();
+        connected = false;
+        loggedIn = false;
+    }
 
-int main() {
-    CFTPClient client;
+    // 显示帮助
+    void showHelp() {
+        cout << "\nAvailable commands:" << endl;
+        cout << "  USER username    - Specify username" << endl;
+        cout << "  PASS password    - Specify password" << endl;
+        cout << "  PWD              - Print working directory" << endl;
+        cout << "  CWD path         - Change directory" << endl;
+        cout << "  CDUP             - Change to parent directory" << endl;
+        cout << "  LIST [path]      - List files" << endl;
+        cout << "  LS [path]        - List files (alias)" << endl;
+        cout << "  DIR [path]       - List files (alias)" << endl;
+        cout << "  GET filename     - Download file" << endl;
+        cout << "  PUT filename     - Upload file" << endl;
+        cout << "  MKDIR dirname    - Make directory" << endl;
+        cout << "  RMDIR dirname    - Remove directory" << endl;
+        cout << "  DELETE filename  - Delete file" << endl;
+        cout << "  TYPE type        - Set transfer type (A/I)" << endl;
+        cout << "  SYST             - Show system type" << endl;
+        cout << "  HELP             - Show this help" << endl;
+        cout << "  QUIT/EXIT/BYE    - Exit client" << endl;
+        cout << "\nNote: You can also send any raw FTP command" << endl;
+    }
+};
+
+void runFtpClient() {
+    // 初始化Winsock
+    WSADATA wsaData;
+    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
+        cout << "Failed to initialize Winsock" << endl;
+        return;
+    }
+
+    cout << "========================================" << endl;
+    cout << "Simple FTP Client" << endl;
+    cout << "========================================" << endl;
+
+    SimpleFtpClient client;
     string input;
-    int choice;
-    BOOL running = TRUE;
 
-    cout << "=== FTP Client with User Management ===\n";
-    cout << "Version 2.0 - Supports registration and session management\n\n";
+    // 获取服务器地址
+    cout << "\nEnter server address [ip:port or hostname]: ";
+    getline(cin, input);
 
-    while (running) {
-        PrintMenu(client);
+    if (input.empty()) {
+        cout << "No server specified. Using localhost:21" << endl;
+        input = "127.0.0.1:21";
+    }
+
+    // 连接服务器
+    if (!client.connect(input)) {
+        cout << "Failed to connect to server" << endl;
+        WSACleanup();
+        return;
+    }
+
+    cout << "\nConnected to " << input << endl;
+    cout << "Type HELP for available commands" << endl;
+    cout << "Type QUIT to return to main menu" << endl;
+    cout << "----------------------------------------" << endl;
+
+    // 命令循环
+    while (true) {
+        cout << "ftp> ";
         getline(cin, input);
-        choice = atoi(input.c_str());
 
-        if (!client.IsLoggedIn()) {
-            // δ��¼״̬�˵�
-            switch (choice) {
-            case 1: { // Connect
-                if (client.GetState() >= STATE_CONNECTED) {
-                    cout << "Already connected to server\n";
-                    break;
-                }
+        if (input.empty()) continue;
 
-                string server;
-                int port;
-
-                cout << "Enter server address: ";
-                getline(cin, server);
-                cout << "Enter port (default 21): ";
-                getline(cin, input);
-                port = input.empty() ? 21 : atoi(input.c_str());
-
-                if (client.Connect(server.c_str(), port)) {
-                    cout << "Connected to server\n";
-
-                    // ����ѱ���Ự����ʾ�Զ���¼
-                    if (client.GetSessionToken() && strlen(client.GetSessionToken()) > 0) {
-                        cout << "Saved session found. Use option 3 to login.\n";
-                    }
-                }
-                else {
-                    cout << "Connection failed\n";
-                }
-                break;
-            }
-
-            case 2: { // Register
-                if (client.GetState() < STATE_CONNECTED) {
-                    cout << "Please connect to server first\n";
-                    break;
-                }
-
-                string username, password, confirmPassword, email;
-
-                cout << "Username (min 3 characters): ";
-                getline(cin, username);
-
-                // ȥ�����ܵĿո�
-                username.erase(0, username.find_first_not_of(" \t"));
-                username.erase(username.find_last_not_of(" \t") + 1);
-
-                if (username.length() < 3) {
-                    cout << "Username too short (minimum 3 characters)\n";
-                    break;
-                }
-
-                cout << "Password (min 6 characters): ";
-                password = GetHiddenInput();
-
-                // ȥ�������еĿո����벻Ӧ���пո�
-                password.erase(remove_if(password.begin(), password.end(), ::isspace), password.end());
-
-                if (password.length() < 6) {
-                    cout << "Password too short (minimum 6 characters)\n";
-                    break;
-                }
-
-                cout << "Confirm password: ";
-                confirmPassword = GetHiddenInput();
-                confirmPassword.erase(remove_if(confirmPassword.begin(), confirmPassword.end(), ::isspace), confirmPassword.end());
-
-                if (password != confirmPassword) {
-                    cout << "Passwords do not match\n";
-                    break;
-                }
-
-                cout << "Email (optional, press Enter to skip): ";
-                getline(cin, email);
-
-                // ȥ��������β�ո�
-                email.erase(0, email.find_first_not_of(" \t"));
-                email.erase(email.find_last_not_of(" \t") + 1);
-
-                // ��ʾ��Ҫ���͵���Ϣ
-                cout << "\nSending registration request...\n";
-                cout << "Username: [" << username << "]\n";
-                cout << "Password: [" << string(password.length(), '*') << "]\n";
-                if (!email.empty()) {
-                    cout << "Email: [" << email << "]\n";
-                }
-
-                // ����ע�ắ��
-                if (client.Register(username.c_str(), password.c_str(),
-                    email.empty() ? NULL : email.c_str())) {
-                    cout << "\nRegistration successful! Please login.\n";
-                }
-                else {
-                    cout << "\nRegistration failed. Please try again.\n";
-                }
-                break;
-            }
-
-            case 3: { // Login
-                if (client.GetState() < STATE_CONNECTED) {
-                    cout << "Please connect to server first\n";
-                    break;
-                }
-
-                string username, password;
-                int retryCount = 0;
-                BOOL loggedIn = FALSE;
-
-                while (!loggedIn && retryCount < 3) {
-                    cout << "Username: ";
-                    getline(cin, username);
-
-                    cout << "Password: ";
-                    password = GetHiddenInput();
-
-                    if (client.Login(username.c_str(), password.c_str())) {
-                        loggedIn = TRUE;
-                        cout << "Login successful! Welcome " << username << "\n";
-                    }
-                    else {
-                        retryCount++;
-                        if (retryCount < 3) {
-                            cout << "Login failed. " << (3 - retryCount) << " attempts remaining.\n";
-                        }
-                    }
-                }
-
-                if (!loggedIn) {
-                    cout << "Login failed after 3 attempts.\n";
-                }
-                break;
-            }
-
-            case 0: // Exit
-                running = FALSE;
-                client.Disconnect();
-                cout << "Goodbye!\n";
-                break;
-
-            default:
-                cout << "Invalid choice\n";
-                break;
-            }
-        }
-        else {
-            // �ѵ�¼״̬�˵�
-            switch (choice) {
-            case 4: { // List directory
-                string path;
-                cout << "Enter path (or press Enter for current dir): ";
-                getline(cin, path);
-
-                if (path.empty()) {
-                    client.ListDirectory(NULL);
-                }
-                else {
-                    client.ListDirectory(path.c_str());
-                }
-                break;
-            }
-
-            case 5: { // Change directory
-                string path;
-                cout << "Enter directory path: ";
-                getline(cin, path);
-
-                if (client.ChangeDirectory(path.c_str())) {
-                    char currentDir[MAX_PATH];
-                    client.GetCurrentDirectory(currentDir, sizeof(currentDir));
-                    cout << "Current directory: " << currentDir << endl;
-                }
-                break;
-            }
-
-            case 6: { // Download file
-                string remoteFile, localFile;
-
-                cout << "Enter remote filename: ";
-                getline(cin, remoteFile);
-                cout << "Enter local filename (or press Enter for same name): ";
-                getline(cin, localFile);
-
-                if (localFile.empty()) {
-                    localFile = remoteFile;
-                }
-
-                if (client.DownloadFile(remoteFile.c_str(), localFile.c_str())) {
-                    cout << "File downloaded successfully\n";
-                }
-                else {
-                    cout << "Download failed\n";
-                }
-                break;
-            }
-
-            case 7: { // Upload file
-                string localFile, remoteFile;
-
-                cout << "Enter local filename: ";
-                getline(cin, localFile);
-                cout << "Enter remote filename (or press Enter for same name): ";
-                getline(cin, remoteFile);
-
-                if (remoteFile.empty()) {
-                    remoteFile = localFile;
-                }
-
-                if (client.UploadFile(localFile.c_str(), remoteFile.c_str())) {
-                    cout << "File uploaded successfully\n";
-                }
-                else {
-                    cout << "Upload failed\n";
-                }
-                break;
-            }
-
-            case 8: { // Delete file
-                string filename;
-                cout << "Enter filename to delete: ";
-                getline(cin, filename);
-
-                cout << "Are you sure? (y/n): ";
-                getline(cin, input);
-
-                if (input == "y" || input == "Y") {
-                    if (client.DeleteFile(filename.c_str())) {
-                        cout << "File deleted successfully\n";
-                    }
-                    else {
-                        cout << "Delete failed\n";
-                    }
-                }
-                break;
-            }
-
-            case 9: { // Rename file
-                string oldName, newName;
-
-                cout << "Enter old filename: ";
-                getline(cin, oldName);
-                cout << "Enter new filename: ";
-                getline(cin, newName);
-
-                if (client.RenameFile(oldName.c_str(), newName.c_str())) {
-                    cout << "File renamed successfully\n";
-                }
-                else {
-                    cout << "Rename failed\n";
-                }
-                break;
-            }
-
-            case 10: { // Who am I
-                client.WhoAmI();
-                break;
-            }
-
-            case 11: { // List online users
-                client.ListOnlineUsers();
-                break;
-            }
-
-            case 12: { // Set transfer mode
-                cout << "Select mode:\n";
-                cout << "1. Binary\n";
-                cout << "2. ASCII\n";
-                cout << "Choice: ";
-                getline(cin, input);
-
-                int mode = atoi(input.c_str());
-                if (mode == 1) {
-                    client.SetTransferMode(TRANSFER_BINARY);
-                    cout << "Transfer mode set to BINARY\n";
-                }
-                else if (mode == 2) {
-                    client.SetTransferMode(TRANSFER_ASCII);
-                    cout << "Transfer mode set to ASCII\n";
-                }
-                break;
-            }
-
-            case 13: { // Set connection mode
-                cout << "Select mode:\n";
-                cout << "1. Passive (recommended)\n";
-                cout << "2. Active\n";
-                cout << "Choice: ";
-                getline(cin, input);
-
-                int mode = atoi(input.c_str());
-                client.SetPassiveMode(mode == 1);
-                cout << (mode == 1 ? "Passive mode enabled\n" : "Active mode enabled\n");
-                break;
-            }
-
-            case 14: { // Show current directory
-                char currentDir[MAX_PATH];
-                if (client.GetCurrentDirectory(currentDir, sizeof(currentDir))) {
-                    cout << "Current directory: " << currentDir << endl;
-                }
-                break;
-            }
-
-            case 15: { // Logout
-                if (client.Logout()) {
-                    cout << "Logged out successfully\n";
-                }
-                break;
-            }
-
-            case 0: // Exit
-                running = FALSE;
-                client.Disconnect();
-                cout << "Goodbye!\n";
-                break;
-
-            default:
-                cout << "Invalid choice\n";
-                break;
-            }
+        // 执行命令
+        bool shouldContinue = client.executeCommand(input);
+        if (!shouldContinue) {
+            break;
         }
     }
 
-    return 0;
+    cout << "\nFTP session ended. Returning to main menu..." << endl;
+    WSACleanup();
 }

@@ -123,11 +123,18 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="ftpclient.cpp" />
+    <ClCompile Include="decryption_module.cpp" />
+    <ClCompile Include="encryption_module.cpp" />
+    <ClCompile Include="key_generation.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="menu.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="decryption_module.h" />
+    <ClInclude Include="encryption_module.h" />
     <ClInclude Include="FTPClient.h" />
+    <ClInclude Include="key_generation.h" />
+    <ClInclude Include="menu.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -15,15 +15,36 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="ftpclient.cpp">
+    <ClCompile Include="main.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="main.cpp">
+    <ClCompile Include="menu.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="key_generation.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="encryption_module.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="decryption_module.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FTPClient.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="menu.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="key_generation.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="encryption_module.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="decryption_module.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
