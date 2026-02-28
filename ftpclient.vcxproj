@@ -128,6 +128,8 @@
     <ClCompile Include="key_generation.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="menu.cpp" />
+    <ClCompile Include="signature_module.cpp" />
+    <ClCompile Include="verify_module.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="decryption_module.h" />
@@ -135,6 +137,8 @@
     <ClInclude Include="FTPClient.h" />
     <ClInclude Include="key_generation.h" />
     <ClInclude Include="menu.h" />
+    <ClInclude Include="signature_module.h" />
+    <ClInclude Include="verify_module.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

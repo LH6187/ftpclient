@@ -30,6 +30,12 @@
     <ClCompile Include="decryption_module.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="signature_module.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="verify_module.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FTPClient.h">
@@ -45,6 +51,12 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="decryption_module.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="signature_module.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="verify_module.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

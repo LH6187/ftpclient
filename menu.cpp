@@ -5,6 +5,8 @@
 #include "key_generation.h"
 #include "encryption_module.h"
 #include "decryption_module.h"
+#include "signature_module.h"
+#include "verify_module.h"
 
 using namespace std;
 
@@ -21,6 +23,7 @@ void showMainMenu() {
     cout << "  3. Encrypt File with Public Key" << endl;
     cout << "  4. Decrypt File with Private Key" << endl;
     cout << "  5. Digital Signature" << endl;
+    cout << "  6. Verify Signature" << endl;
     cout << "  0. Exit" << endl;
     cout << "========================================" << endl;
     cout << "Select an option: ";
@@ -78,11 +81,14 @@ int main() {
             break;
 
         case 5:
-            cout << "\n=== Digital Signature ===" << endl;
-            cout << "This feature is coming soon..." << endl;
+            SignatureModule::run();  // 调用数字签名模块
             pause();
             break;
 
+        case 6:
+            VerifyModule::run();  // 调用验证模块
+            pause();
+            break;
         case 0:
             cout << "\nExiting program. Goodbye!" << endl;
             break;

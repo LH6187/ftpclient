@@ -8,8 +8,12 @@
 #include <direct.h>
 #include <windows.h>
 #include <wincrypt.h>
+#include <commdlg.h>  // 添加文件对话框头文件
+#include <shlobj.h>   // 添加文件夹选择对话框头文件
 
 #pragma comment(lib, "crypt32.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "shell32.lib")
 
 using namespace std;
 
@@ -66,25 +70,25 @@ namespace KeyGeneration {
         return string(timestamp);
     }
 
-    // 获取保存目录
-    static string getSaveDirectory() {
-        cout << "\nEnter directory to save keys (press Enter for current directory): ";
-        string dir;
-        getline(cin, dir);
+    // 文件夹选择对话框函数
+    static string selectFolderDialog(const string& title) {
+        BROWSEINFOA bi = { 0 };
+        bi.lpszTitle = title.c_str();
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
 
-        if (dir.empty()) {
-            // 获取当前目录
-            char buffer[FILENAME_MAX];
-            _getcwd(buffer, FILENAME_MAX);
-            dir = string(buffer);
+        LPITEMIDLIST pidl = SHBrowseForFolderA(&bi);
+        if (pidl != 0) {
+            char path[MAX_PATH];
+            if (SHGetPathFromIDListA(pidl, path)) {
+                IMalloc* imalloc = 0;
+                if (SUCCEEDED(SHGetMalloc(&imalloc))) {
+                    imalloc->Free(pidl);
+                    imalloc->Release();
+                }
+                return string(path);
+            }
         }
-
-        // 确保路径末尾有反斜杠
-        if (dir.back() != '\\' && dir.back() != '/') {
-            dir += '\\';
-        }
-
-        return dir;
+        return "";
     }
 
     // 生成RSA密钥对
@@ -199,8 +203,24 @@ namespace KeyGeneration {
         cout << "\n=== RSA Key Pair Generation (Option 2) ===" << endl;
         cout << "This will generate a 2048-bit RSA key pair.\n" << endl;
 
-        // 获取保存目录
-        string saveDir = getSaveDirectory();
+        // 弹出文件夹选择对话框让用户选择保存位置
+        cout << "Please select a folder to save the keys..." << endl;
+        string saveDir = selectFolderDialog("Select folder to save RSA keys");
+
+        if (saveDir.empty()) {
+            cout << "\nNo folder selected. Using current directory instead." << endl;
+            // 获取当前目录
+            char buffer[FILENAME_MAX];
+            _getcwd(buffer, FILENAME_MAX);
+            saveDir = string(buffer);
+        }
+
+        // 确保路径末尾有反斜杠
+        if (saveDir.back() != '\\' && saveDir.back() != '/') {
+            saveDir += '\\';
+        }
+
+        cout << "\nSelected folder: " << saveDir << endl;
 
         // 生成带时间戳的文件名
         string timestamp = getTimestamp();
