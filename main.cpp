@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <windows.h>
 #include <commdlg.h>  // 添加文件对话框头文件
+#include <ctime>
+#include <iomanip>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "comdlg32.lib")  // 添加comdlg32库
@@ -20,6 +22,21 @@ using namespace std;
 
 #define BUFFER_SIZE 4096
 #define FTP_PORT 21
+
+// 在文件开头，其他函数定义之后添加
+#include <ctime>
+#include <iomanip>
+
+// 获取当前时间字符串（用于文件头）
+string getCurrentDateTime() {
+    time_t now = time(nullptr);
+    tm ltm;
+    localtime_s(&ltm, &now);
+
+    char buffer[20];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &ltm);
+    return string(buffer);
+}
 
 class SimpleFtpClient {
 private:
@@ -642,14 +659,15 @@ void runFtpClient() {
             // 从/Upload下载文件
             cout << "\n=== Download File ===" << endl;
 
-            // 切换到/Upload目录
+            // 第一步：切换到/Upload目录
             cout << "Switching to /Upload directory..." << endl;
             if (!client.changeDirectory("/Upload")) {
                 cout << "❌ Error: Failed to change to /Upload directory" << endl;
                 continue;
             }
+            cout << "✅ Switched to /Upload directory" << endl;
 
-            // 获取文件列表
+            // 第二步：获取文件列表并保存到文件
             cout << "\nFetching available files..." << endl;
 
             // 设置数据连接获取文件列表
@@ -658,7 +676,7 @@ void runFtpClient() {
                 continue;
             }
 
-            // 发送LIST命令
+            // 发送LIST命令获取文件列表
             if (!client.sendCommand("LIST")) {
                 client.cleanupDataSocket();
                 cout << "❌ Error: Failed to send LIST command" << endl;
@@ -676,7 +694,7 @@ void runFtpClient() {
                 continue;
             }
 
-            // 接收文件列表数据并解析文件名
+            // 接收文件列表数据
             char buffer[BUFFER_SIZE];
             int bytes;
             string listData;
@@ -694,25 +712,53 @@ void runFtpClient() {
             response = client.receiveResponse();
             cout << response << endl;
 
-            // 解析文件名
+            // 解析文件名并保存到文件
             istringstream iss(listData);
             string line;
+            ofstream listFile("UpLoad_list.txt");
+
+            if (!listFile.is_open()) {
+                cout << "❌ Error: Cannot create UpLoad_list.txt file" << endl;
+            }
+            else {
+                listFile << "# FTP Server Upload Directory File List" << endl;
+                listFile << "# Generated at: " << getCurrentDateTime() << endl;
+                listFile << "#" << endl;
+            }
+
+            int fileCount = 0;
             while (getline(iss, line)) {
                 if (!line.empty()) {
-                    // 简单解析：取最后一个空格后的内容作为文件名
+                    // 解析文件名（取最后一个空格后的内容作为文件名）
                     size_t lastSpace = line.find_last_of(' ');
+                    string fileName;
                     if (lastSpace != string::npos) {
-                        string fileName = line.substr(lastSpace + 1);
-                        // 去除可能的回车符
-                        fileName.erase(remove(fileName.begin(), fileName.end(), '\r'), fileName.end());
-                        fileName.erase(remove(fileName.begin(), fileName.end(), '\n'), fileName.end());
+                        fileName = line.substr(lastSpace + 1);
+                    }
+                    else {
+                        fileName = line;
+                    }
 
-                        // 排除当前目录和父目录
-                        if (!fileName.empty() && fileName != "." && fileName != "..") {
-                            fileList.push_back(fileName);
+                    // 去除可能的回车符
+                    fileName.erase(remove(fileName.begin(), fileName.end(), '\r'), fileName.end());
+                    fileName.erase(remove(fileName.begin(), fileName.end(), '\n'), fileName.end());
+
+                    // 排除当前目录和父目录
+                    if (!fileName.empty() && fileName != "." && fileName != "..") {
+                        fileList.push_back(fileName);
+                        fileCount++;
+
+                        // 写入文件
+                        if (listFile.is_open()) {
+                            listFile << fileName << endl;
                         }
                     }
                 }
+            }
+
+            if (listFile.is_open()) {
+                listFile.close();
+                cout << "✅ File list saved to UpLoad_list.txt (" << fileCount << " files)" << endl;
             }
 
             if (fileList.empty()) {
@@ -720,80 +766,121 @@ void runFtpClient() {
                 continue;
             }
 
-            // 创建模拟的文件选择对话框
+            // 显示文件列表（不带编号）
             cout << "\n========================================" << endl;
             cout << "        File Selection Dialog           " << endl;
             cout << "========================================" << endl;
             cout << "Files available in /Upload directory:" << endl;
             cout << "----------------------------------------" << endl;
 
-            // 显示文件列表，每行一个，带编号
+            // 显示文件列表，每行一个，不带编号
             for (size_t i = 0; i < fileList.size(); i++) {
-                cout << "  [" << (i + 1) << "] " << fileList[i] << endl;
+                cout << "  " << fileList[i] << endl;
             }
 
             cout << "----------------------------------------" << endl;
             cout << "  [0] Cancel" << endl;
             cout << "========================================" << endl;
 
-            // 让用户选择文件
-            cout << "\nPlease select a file to download (enter number 1-" << fileList.size() << "): ";
-            string choice;
-            getline(cin, choice);
+            // 现在进入命令行模式，等待用户输入命令
+            cout << "\nNow you can enter FTP commands. Type 'get <filename>' to download, 'ls' to list files, 'quit' to exit." << endl;
+            cout << "Type '0' to return to main menu." << endl;
+            cout << "----------------------------------------" << endl;
 
-            int fileIndex = -1;
-            try {
-                fileIndex = stoi(choice);
-            }
-            catch (...) {
-                fileIndex = -1;
-            }
+            // 子命令循环
+            while (true) {
+                cout << "ftp> ";
+                string cmdLine;
+                getline(cin, cmdLine);
 
-            if (fileIndex == 0) {
-                cout << "Download cancelled." << endl;
-                continue;
-            }
+                if (cmdLine.empty()) continue;
 
-            if (fileIndex < 1 || fileIndex >(int)fileList.size()) {
-                cout << "❌ Invalid selection! Please try again." << endl;
-                continue;
-            }
+                // 转换为小写检查退出命令
+                string lowerCmd = cmdLine;
+                for (char& c : lowerCmd) c = tolower(c);
 
-            string remoteFile = fileList[fileIndex - 1];
-            cout << "\n✅ Selected file: " << remoteFile << endl;
+                if (lowerCmd == "quit" || lowerCmd == "exit" || lowerCmd == "bye" || lowerCmd == "0") {
+                    cout << "Returning to main menu..." << endl;
+                    break;
+                }
 
-            // 选择保存位置
-            cout << "\nPlease choose where to save the file..." << endl;
-            string localFile = saveFileDialog("Save File As", "All Files\0*.*\0", "");
+                if (lowerCmd == "ls" || lowerCmd == "dir") {
+                    // 重新显示文件列表
+                    cout << "\nFiles available in /Upload directory:" << endl;
+                    for (size_t i = 0; i < fileList.size(); i++) {
+                        cout << "  " << fileList[i] << endl;
+                    }
+                    continue;
+                }
 
-            if (localFile.empty()) {
-                // 如果用户取消对话框，使用当前目录下的文件名
-                localFile = ".\\" + remoteFile;
-                cout << "Using default path: " << localFile << endl;
-            }
+                // 处理 get 命令
+                if (lowerCmd.substr(0, 3) == "get") {
+                    string filename;
+                    if (lowerCmd.length() > 4) {
+                        filename = cmdLine.substr(4); // 跳过 "get "
+                    }
+                    else {
+                        cout << "Usage: get <filename>" << endl;
+                        continue;
+                    }
 
-            cout << "\nDownloading " << remoteFile << " from /Upload..." << endl;
+                    // 检查文件是否在列表中
+                    bool fileExists = false;
+                    for (const auto& f : fileList) {
+                        if (f == filename) {
+                            fileExists = true;
+                            break;
+                        }
+                    }
 
-            if (client.downloadFile(remoteFile, localFile)) {
-                cout << "✅ File downloaded successfully!" << endl;
-                cout << "   Saved to: " << localFile << endl;
-            }
-            else {
-                cout << "❌ Failed to download file!" << endl;
+                    if (!fileExists) {
+                        cout << "❌ File not found in /Upload directory!" << endl;
+                        continue;
+                    }
+
+                    // 选择保存位置
+                    cout << "Please choose where to save the file..." << endl;
+                    string localFile = saveFileDialog("Save File As", "All Files\0*.*\0", "");
+
+                    if (localFile.empty()) {
+                        localFile = ".\\" + filename;
+                        cout << "Using default path: " << localFile << endl;
+                    }
+
+                    cout << "\nDownloading " << filename << " from /Upload..." << endl;
+
+                    if (client.downloadFile(filename, localFile)) {
+                        cout << "✅ File downloaded successfully!" << endl;
+                        cout << "   Saved to: " << localFile << endl;
+                    }
+                    else {
+                        cout << "❌ Failed to download file!" << endl;
+                    }
+                    continue;
+                }
+
+                // 其他命令直接发送给服务器
+                if (!client.sendCommand(cmdLine)) {
+                    cout << "Failed to send command" << endl;
+                    continue;
+                }
+                response = client.receiveResponse();
+                cout << response << endl;
             }
         }
         else if (option == "d") {
             // 从/PublicKey下载公钥
             cout << "\n=== Download Public Key ===" << endl;
 
-            // 切换到/PublicKey目录
+            // 第一步：切换到/PublicKey目录
             cout << "Switching to /PublicKey directory..." << endl;
             if (!client.changeDirectory("/PublicKey")) {
                 cout << "❌ Error: Failed to change to /PublicKey directory" << endl;
                 continue;
             }
+            cout << "✅ Switched to /PublicKey directory" << endl;
 
-            // 获取文件列表
+            // 第二步：获取文件列表并保存到文件
             cout << "\nFetching available public keys..." << endl;
 
             // 设置数据连接获取文件列表
@@ -802,7 +889,7 @@ void runFtpClient() {
                 continue;
             }
 
-            // 发送LIST命令
+            // 发送LIST命令获取文件列表
             if (!client.sendCommand("LIST")) {
                 client.cleanupDataSocket();
                 cout << "❌ Error: Failed to send LIST command" << endl;
@@ -820,7 +907,7 @@ void runFtpClient() {
                 continue;
             }
 
-            // 接收文件列表数据并解析文件名
+            // 接收文件列表数据
             char buffer[BUFFER_SIZE];
             int bytes;
             string listData;
@@ -838,25 +925,53 @@ void runFtpClient() {
             response = client.receiveResponse();
             cout << response << endl;
 
-            // 解析文件名
+            // 解析文件名并保存到文件
             istringstream iss(listData);
             string line;
+            ofstream listFile("PublicKey_list.txt");
+
+            if (!listFile.is_open()) {
+                cout << "❌ Error: Cannot create PublicKey_list.txt file" << endl;
+            }
+            else {
+                listFile << "# FTP Server PublicKey Directory File List" << endl;
+                listFile << "# Generated at: " << getCurrentDateTime() << endl;
+                listFile << "#" << endl;
+            }
+
+            int fileCount = 0;
             while (getline(iss, line)) {
                 if (!line.empty()) {
-                    // 简单解析：取最后一个空格后的内容作为文件名
+                    // 解析文件名（取最后一个空格后的内容作为文件名）
                     size_t lastSpace = line.find_last_of(' ');
+                    string fileName;
                     if (lastSpace != string::npos) {
-                        string fileName = line.substr(lastSpace + 1);
-                        // 去除可能的回车符
-                        fileName.erase(remove(fileName.begin(), fileName.end(), '\r'), fileName.end());
-                        fileName.erase(remove(fileName.begin(), fileName.end(), '\n'), fileName.end());
+                        fileName = line.substr(lastSpace + 1);
+                    }
+                    else {
+                        fileName = line;
+                    }
 
-                        // 排除当前目录和父目录
-                        if (!fileName.empty() && fileName != "." && fileName != "..") {
-                            fileList.push_back(fileName);
+                    // 去除可能的回车符
+                    fileName.erase(remove(fileName.begin(), fileName.end(), '\r'), fileName.end());
+                    fileName.erase(remove(fileName.begin(), fileName.end(), '\n'), fileName.end());
+
+                    // 排除当前目录和父目录
+                    if (!fileName.empty() && fileName != "." && fileName != "..") {
+                        fileList.push_back(fileName);
+                        fileCount++;
+
+                        // 写入文件
+                        if (listFile.is_open()) {
+                            listFile << fileName << endl;
                         }
                     }
                 }
+            }
+
+            if (listFile.is_open()) {
+                listFile.close();
+                cout << "✅ File list saved to PublicKey_list.txt (" << fileCount << " files)" << endl;
             }
 
             if (fileList.empty()) {
@@ -864,75 +979,113 @@ void runFtpClient() {
                 continue;
             }
 
-            // 创建模拟的文件选择对话框
+            // 显示文件列表（不带编号）
             cout << "\n========================================" << endl;
             cout << "     Public Key Selection Dialog        " << endl;
             cout << "========================================" << endl;
             cout << "Public keys available in /PublicKey directory:" << endl;
             cout << "----------------------------------------" << endl;
 
-            // 显示文件列表，每行一个，带编号
+            // 显示文件列表，每行一个，不带编号
             for (size_t i = 0; i < fileList.size(); i++) {
-                cout << "  [" << (i + 1) << "] " << fileList[i] << endl;
+                cout << "  " << fileList[i] << endl;
             }
 
             cout << "----------------------------------------" << endl;
             cout << "  [0] Cancel" << endl;
             cout << "========================================" << endl;
 
-            // 让用户选择文件
-            cout << "\nPlease select a public key to download (enter number 1-" << fileList.size() << "): ";
-            string choice;
-            getline(cin, choice);
+            // 现在进入命令行模式，等待用户输入命令
+            cout << "\nNow you can enter FTP commands. Type 'get <filename>' to download, 'ls' to list files, 'quit' to exit." << endl;
+            cout << "Type '0' to return to main menu." << endl;
+            cout << "----------------------------------------" << endl;
 
-            int fileIndex = -1;
-            try {
-                fileIndex = stoi(choice);
+            // 子命令循环
+            while (true) {
+                cout << "ftp> ";
+                string cmdLine;
+                getline(cin, cmdLine);
+
+                if (cmdLine.empty()) continue;
+
+                // 转换为小写检查退出命令
+                string lowerCmd = cmdLine;
+                for (char& c : lowerCmd) c = tolower(c);
+
+                if (lowerCmd == "quit" || lowerCmd == "exit" || lowerCmd == "bye" || lowerCmd == "0") {
+                    cout << "Returning to main menu..." << endl;
+                    break;
+                }
+
+                if (lowerCmd == "ls" || lowerCmd == "dir") {
+                    // 重新显示文件列表
+                    cout << "\nPublic keys available in /PublicKey directory:" << endl;
+                    for (size_t i = 0; i < fileList.size(); i++) {
+                        cout << "  " << fileList[i] << endl;
+                    }
+                    continue;
+                }
+
+                // 处理 get 命令
+                if (lowerCmd.substr(0, 3) == "get") {
+                    string filename;
+                    if (lowerCmd.length() > 4) {
+                        filename = cmdLine.substr(4); // 跳过 "get "
+                    }
+                    else {
+                        cout << "Usage: get <filename>" << endl;
+                        continue;
+                    }
+
+                    // 检查文件是否在列表中
+                    bool fileExists = false;
+                    for (const auto& f : fileList) {
+                        if (f == filename) {
+                            fileExists = true;
+                            break;
+                        }
+                    }
+
+                    if (!fileExists) {
+                        cout << "❌ File not found in /PublicKey directory!" << endl;
+                        continue;
+                    }
+
+                    // 选择保存位置 - 像选项c一样使用通用过滤器
+                    cout << "Please choose where to save the file..." << endl;
+                    string localFile = saveFileDialog("Save File As",
+                        "All Files\0*.*\0",  // 只使用通用过滤器，不限制文件类型
+                        "");  // 不指定默认扩展名
+
+
+                    if (localFile.empty()) {
+                        localFile = ".\\" + filename;
+                        cout << "Using default path: " << localFile << endl;
+                    }
+
+                    cout << "\nDownloading " << filename << " from /PublicKey..." << endl;
+
+                    if (client.downloadFile(filename, localFile)) {
+                        cout << "✅ Public key downloaded successfully!" << endl;
+                        cout << "   Saved to: " << localFile << endl;
+                    }
+                    else {
+                        cout << "❌ Failed to download public key!" << endl;
+                    }
+                    continue;
+                }
+
+                // 其他命令直接发送给服务器
+                if (!client.sendCommand(cmdLine)) {
+                    cout << "Failed to send command" << endl;
+                    continue;
+                }
+                response = client.receiveResponse();
+                cout << response << endl;
             }
-            catch (...) {
-                fileIndex = -1;
-            }
-
-            if (fileIndex == 0) {
-                cout << "Download cancelled." << endl;
-                continue;
-            }
-
-            if (fileIndex < 1 || fileIndex >(int)fileList.size()) {
-                cout << "❌ Invalid selection! Please try again." << endl;
-                continue;
-            }
-
-            string remoteFile = fileList[fileIndex - 1];
-            cout << "\n✅ Selected public key: " << remoteFile << endl;
-
-            // 选择保存位置
-            cout << "\nPlease choose where to save the public key..." << endl;
-            string localFile = saveFileDialog("Save Public Key As",
-                "PEM Files\0*.pem\0All Files\0*.*\0",
-                "pem");
-
-            if (localFile.empty()) {
-                // 如果用户取消对话框，使用当前目录下的文件名
-                localFile = ".\\" + remoteFile;
-                cout << "Using default path: " << localFile << endl;
-            }
-
-            cout << "\nDownloading " << remoteFile << " from /PublicKey..." << endl;
-
-            if (client.downloadFile(remoteFile, localFile)) {
-                cout << "✅ Public key downloaded successfully!" << endl;
-                cout << "   Saved to: " << localFile << endl;
-            }
-            else {
-                cout << "❌ Failed to download public key!" << endl;
-            }
-        }
-        else {
-            cout << "Invalid option! Please select a, b, c, d, or q." << endl;
+            // 注意：这里有一个右括号结束这个 else if 块
         }
     }
-
     client.disconnect();
     cout << "\nFTP session ended. Returning to main menu..." << endl;
     WSACleanup();
