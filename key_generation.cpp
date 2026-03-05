@@ -70,8 +70,8 @@ namespace KeyGeneration {
         return string(timestamp);
     }
 
-    // 文件夹选择对话框函数
-    static string selectFolderDialog(const string& title) {
+    // 文件夹选择对话框函数 - 修改返回值来指示用户是否取消
+    static bool selectFolderDialog(string& outPath, const string& title) {
         BROWSEINFOA bi = { 0 };
         bi.lpszTitle = title.c_str();
         bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
@@ -85,10 +85,12 @@ namespace KeyGeneration {
                     imalloc->Free(pidl);
                     imalloc->Release();
                 }
-                return string(path);
+                outPath = string(path);
+                return true;  // 用户选择了文件夹
             }
         }
-        return "";
+        // pidl == 0 表示用户点击了取消或关闭按钮
+        return false;  // 用户取消了操作
     }
 
     // 生成RSA密钥对
@@ -205,14 +207,16 @@ namespace KeyGeneration {
 
         // 弹出文件夹选择对话框让用户选择保存位置
         cout << "Please select a folder to save the keys..." << endl;
-        string saveDir = selectFolderDialog("Select folder to save RSA keys");
 
-        if (saveDir.empty()) {
-            cout << "\nNo folder selected. Using current directory instead." << endl;
-            // 获取当前目录
-            char buffer[FILENAME_MAX];
-            _getcwd(buffer, FILENAME_MAX);
-            saveDir = string(buffer);
+        string saveDir;
+        bool userSelected = selectFolderDialog(saveDir, "Select folder to save RSA keys");
+
+        // 检查用户是否取消了选择
+        if (!userSelected) {
+            cout << "\nFolder selection cancelled. Returning to main menu." << endl;
+            cout << "Press any key to continue..." << endl;
+            cin.get();  // 等待用户按键
+            return;  // 直接返回，不生成密钥
         }
 
         // 确保路径末尾有反斜杠
@@ -240,5 +244,8 @@ namespace KeyGeneration {
             cout << "\nError: Failed to generate RSA key pair!" << endl;
             cout << "Please check if you have sufficient permissions." << endl;
         }
+
+        cout << "\nPress any key to continue..." << endl;
+        cin.get();  // 等待用户按键
     }
 }
